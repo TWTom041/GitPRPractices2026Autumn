@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, hw6-artifacts] # hw6-artifacts: only so that this demo branch runs on my fork
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -48,6 +49,69 @@ jobs:
           persist-credentials: false
       - name: Build both tools and validate homework
         run: make -j2 all check
+      - name: Upload executables (zipped, the default)
+        uses: actions/upload-artifact@v7
+        with:
+          name: tools-linux-x64
+          path: |
+            build/checker
+            build/hash-viewer
+          if-no-files-found: error
+          retention-days: 14
+      - name: Pack executables into a tarball
+        run: tar -C build -czf tools-linux-x64.tar.gz checker hash-viewer
+      - name: Upload the tarball as-is
+        uses: actions/upload-artifact@v7
+        with:
+          path: tools-linux-x64.tar.gz
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+  use-artifact:
+    name: Download and run artifacts
+    needs: build-and-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Download the zipped artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: tools-linux-x64
+          path: from-zip
+      - name: Download the tarball artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: tools-linux-x64.tar.gz
+          path: from-tar
+      - name: Zipped artifact loses the executable bit
+        run: |
+          ls -l from-zip
+          ./from-zip/checker || echo "exit code $?"
+      - name: Tarball keeps it
+        run: |
+          ls -l from-tar
+          tar -C from-tar -xzf from-tar/tools-linux-x64.tar.gz
+          ls -l from-tar
+          ./from-tar/checker
+          ./from-tar/hash-viewer 114000110
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-and-check, format]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: tools-linux-x64.tar.gz
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" tools-linux-x64.tar.gz --repo "$GITHUB_REPOSITORY" --generate-notes
 
   format:
     name: Clang format
